@@ -67,6 +67,9 @@ nav.tabs button.on .i{filter:none;opacity:1}
 dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100% - 24px));max-height:90vh;background:var(--card);color:var(--text)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog form{padding:16px}
+.accpick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.accpick button{padding:16px 8px;font-weight:600}
+.accpick button.last{border-color:var(--accent);border-width:2px}
 .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 .sp{flex:1}
 .day{font-size:.78rem;color:var(--muted);margin:14px 0 0;text-transform:capitalize}
@@ -117,9 +120,8 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;padding:12px 0
         <div class="actions"><button class="primary sp" id="trSave">Salva trasferimento</button></div>
       </div>
       <details id="more">
-        <summary>Data, conto e nota</summary>
+        <summary>Data e nota</summary>
         <label for="date">Data</label><input type="date" id="date">
-        <div id="accWrap"><label for="account">Conto</label><select id="account"></select></div>
         <label for="note">Nota</label><input id="note" autocomplete="off" placeholder="Opzionale">
       </details>
     </div>
@@ -374,8 +376,6 @@ function renderAddForm() {
   const tr = S.kind === 'transfer';
   $('#catGrid').classList.toggle('hidden', tr);
   $('#transferBox').classList.toggle('hidden', !tr);
-  $('#accWrap').classList.toggle('hidden', tr);
-  fillAccSelect($('#account'), store.get('lastAccount'));
   fillAccSelect($('#trFrom'), store.get('lastFrom'));
   fillAccSelect($('#trTo'), store.get('lastTo'));
   if (!tr) {
@@ -418,18 +418,40 @@ async function insertTx(row, label) {
     renderRecent();
   } finally { S.busy = false; }
 }
+// dopo importo e voce: chiede con quale conto è avvenuto il pagamento o l'incasso
+function askAccount(kind, amount, cat) {
+  return new Promise(resolve => {
+    const dlg = $('#dlg'), f = $('#dlgForm');
+    const last = store.get('lastAccount');
+    const accs = activeAccs();
+    const exp = kind === 'expense';
+    f.innerHTML = `<h2>${exp ? 'Come hai pagato?' : 'Come hai incassato?'}</h2>
+      <p class="muted" style="margin:0">${exp ? '−' : '+'}${money(amount)} · ${esc(cat ? cat.icon + ' ' + cat.name : '')}</p>
+      <div class="accpick">${accs.map(a =>
+        `<button value="${a.id}"${a.id === last ? ' class="last"' : ''}>${esc(a.name)}</button>`).join('')}</div>
+      <div class="actions"><span class="sp"></span><button value="cancel">Annulla</button></div>`;
+    dlg.onclose = () => {
+      const v = dlg.returnValue;
+      resolve(v && v !== 'cancel' ? v : null);
+    };
+    dlg.returnValue = '';
+    dlg.showModal();
+  });
+}
+
 async function quickSave(catId) {
   const amount = parseAmount($('#amount').value);
   if (!amount) return nudge();
-  const account_id = $('#account').value;
-  if (!account_id) return toast('Crea prima un conto');
-  store.set('lastAccount', account_id);
+  if (!activeAccs().length) return toast('Crea prima un conto');
   const c = catById(catId);
+  const account_id = await askAccount(S.kind, amount, c);
+  if (!account_id) return;   // annullato: l'importo resta, si può riprovare
+  store.set('lastAccount', account_id);
   await insertTx({
     kind: S.kind, amount, category_id: catId, account_id,
     date: $('#date').value || ymd(new Date()),
     note: $('#note').value.trim() || null
-  }, `${S.kind === 'expense' ? '−' : '+'}${money(amount)} · ${c ? c.name : ''}`);
+  }, `${S.kind === 'expense' ? '−' : '+'}${money(amount)} · ${c ? c.name : ''} · ${accById(account_id).name}`);
 }
 $('#trSave').onclick = async () => {
   const amount = parseAmount($('#amount').value);
