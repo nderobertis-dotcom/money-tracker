@@ -134,6 +134,8 @@ create table public.bills (
   category_id uuid references public.categories(id) on delete restrict,
   file_path text,
   file_name text,
+  receipt_path text,   -- ricevuta di pagamento
+  receipt_name text,
   paid_at date,
   transaction_id uuid references public.transactions(id) on delete set null,
   created_at timestamptz not null default now()

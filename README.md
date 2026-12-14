@@ -32,7 +32,9 @@ totali per voce di uscita e di entrata; andamento.
 
 Scheda **Bollette**: descrizione, importo, scadenza, voce di spesa e allegato (foto o PDF, max 10 MB).
 Gli allegati stanno nell'archivio privato `bollette` di Supabase: ognuno vede solo i propri, e si aprono con un link valido 5 minuti.
-**Salva e paga** chiede il conto e registra l'uscita in automatico. Il numero rosso sulla scheda indica le bollette scadute o in scadenza entro 7 giorni.
+**Salva e paga** chiede il conto e registra l'uscita in automatico.
+A ogni bolletta si può allegare anche la **ricevuta di pagamento**: dopo il pagamento il messaggio propone "Allega ricevuta", e tra le pagate quelle senza ricevuta sono indicate.
+Modificando una bolletta già pagata, il movimento collegato si aggiorna (importo, voce, descrizione). Il numero rosso sulla scheda indica le bollette scadute o in scadenza entro 7 giorni.
 
 ## Conti e voci
 

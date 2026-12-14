@@ -239,7 +239,7 @@ function parseAmount(s) {
   const n = parseSigned(String(s ?? '').trim().replace(/^[+-]/, ''));
   return n && n > 0 ? n : null;
 }
-const amountStr = n => String(n).replace('.', ',');
+const amountStr = n => Number(n).toFixed(2).replace('.', ',');
 
 function check({ data, error }) {
   if (error) { toast('Errore: ' + error.message); throw error; }
@@ -795,7 +795,8 @@ function dueLabel(b) {
 }
 function billRow(b) {
   return `<div class="row" data-bill="${b.id}"><span class="ic">${b.file_path ? '📎' : '🧾'}</span>
-    <div class="grow"><div class="t">${esc(b.description)}</div><div class="muted t">${dueLabel(b)}</div></div>
+    <div class="grow"><div class="t">${esc(b.description)}</div><div class="muted t">${dueLabel(b)}${
+      b.paid_at ? (b.receipt_path ? ' · ricevuta ✓' : ' · <span class="warn">senza ricevuta</span>') : ''}</div></div>
     <span class="amt${b.paid_at ? ' muted' : ''}">${money(b.amount)}</span></div>`;
 }
 async function loadBills() {
@@ -826,11 +827,19 @@ function defaultBillCategory() {
 }
 
 // apre l'allegato in una nuova scheda con un link temporaneo (5 minuti)
-async function openBillFile(b) {
+async function openBillFile(path) {
   const w = window.open('', '_blank');   // aperta subito: dopo un'attesa il browser la bloccherebbe
-  const { data, error } = await sb.storage.from(BILLS).createSignedUrl(b.file_path, 300);
+  const { data, error } = await sb.storage.from(BILLS).createSignedUrl(path, 300);
   if (error) { if (w) w.close(); return toast('Allegato non disponibile: ' + error.message); }
   if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
+}
+
+async function uploadBillFile(file) {
+  const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const path = `${S.uid}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from(BILLS).upload(path, file, { contentType: file.type || undefined });
+  if (error) throw error;
+  return { path, name: file.name };
 }
 
 function billDialog(b, paidInfo) {
@@ -848,12 +857,17 @@ function billDialog(b, paidInfo) {
       <label for="b_file">${b?.file_path ? 'Sostituisci allegato' : 'Allegato (foto o PDF, max 10 MB)'}</label>
       <input id="b_file" name="file" type="file" accept="application/pdf,image/*">
       ${b?.file_path ? `<div class="actions" style="margin-top:8px"><button type="button" id="b_open">📎 Apri ${esc(b.file_name || 'allegato')}</button></div>` : ''}
+      <label for="b_receipt">${b?.receipt_path ? 'Sostituisci ricevuta di pagamento'
+        : b?.paid_at ? 'Ricevuta di pagamento (foto o PDF)' : 'Ricevuta di pagamento (se hai già pagato)'}</label>
+      <input id="b_receipt" name="receipt" type="file" accept="application/pdf,image/*">
+      ${b?.receipt_path ? `<div class="actions" style="margin-top:8px"><button type="button" id="b_open_r">✅ Apri ricevuta ${esc(b.receipt_name || '')}</button></div>` : ''}
       <p id="b_err" class="neg" style="margin:10px 0 0;font-size:.88rem"></p>
       <div class="actions">${b ? '<button value="delete" class="danger" formnovalidate>Elimina</button>' : ''}
         <span class="sp"></span><button value="cancel" formnovalidate>Annulla</button>
         <button value="save"${b?.paid_at ? ' class="primary"' : ''}>Salva</button>
         ${b?.paid_at ? '' : '<button value="pay" class="primary">Salva e paga</button>'}</div>`;
-    if (b?.file_path) $('#b_open').onclick = () => openBillFile(b);
+    if (b?.file_path) $('#b_open').onclick = () => openBillFile(b.file_path);
+    if (b?.receipt_path) $('#b_open_r').onclick = () => openBillFile(b.receipt_path);
     f.oninput = () => { $('#b_err').textContent = ''; };
     // Invio in un campo non deve attivare il primo pulsante (Elimina)
     f.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
@@ -866,12 +880,15 @@ function billDialog(b, paidInfo) {
         amount: parseAmount(f.elements.amount.value),
         due_date: f.elements.due_date.value,
         category_id: f.elements.category_id.value || null,
-        file: f.elements.file.files[0] || null
+        file: f.elements.file.files[0] || null,
+        receipt: f.elements.receipt.files[0] || null
       };
+      const big = x => x && x.size > 10 * 1024 * 1024;
       const err = !v.description ? 'Inserisci una descrizione'
         : !v.amount ? 'Inserisci un importo valido'
         : !v.due_date ? 'Inserisci la scadenza'
-        : v.file && v.file.size > 10 * 1024 * 1024 ? 'Il file supera i 10 MB'
+        : big(v.file) ? 'L\'allegato supera i 10 MB'
+        : big(v.receipt) ? 'La ricevuta supera i 10 MB'
         : '';
       if (err) { e.preventDefault(); $('#b_err').textContent = err; return; }
       values = v;
@@ -897,8 +914,9 @@ async function editBill(b) {
   }
   const r = await billDialog(b, paidInfo);
   if (r.action === 'delete') {
-    if (!confirm(b.paid_at ? 'Eliminare la bolletta? Il pagamento registrato resta nei movimenti.' : 'Eliminare la bolletta e il suo allegato?')) return;
-    if (b.file_path) await sb.storage.from(BILLS).remove([b.file_path]);
+    if (!confirm(b.paid_at ? 'Eliminare la bolletta? Il pagamento registrato resta nei movimenti.' : 'Eliminare la bolletta e i suoi allegati?')) return;
+    const files = [b.file_path, b.receipt_path].filter(Boolean);
+    if (files.length) await sb.storage.from(BILLS).remove(files);
     check(await sb.from('bills').delete().eq('id', b.id));
     toast('Bolletta eliminata');
     return renderBills();
@@ -906,20 +924,35 @@ async function editBill(b) {
   if (r.action !== 'save' && r.action !== 'pay') return;
   const v = r.values;
   const row = { description: v.description, amount: v.amount, due_date: v.due_date, category_id: v.category_id };
-  if (v.file) {
-    const ext = (v.file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const path = `${S.uid}/${crypto.randomUUID()}.${ext}`;
-    toast('Caricamento allegato…');
-    const { error } = await sb.storage.from(BILLS).upload(path, v.file, { contentType: v.file.type || undefined });
-    if (error) return toast('Allegato non caricato: ' + error.message);
-    if (b?.file_path) await sb.storage.from(BILLS).remove([b.file_path]);
-    row.file_path = path; row.file_name = v.file.name;
+  const old = [];
+  try {
+    if (v.file) {
+      toast('Caricamento allegato…');
+      const u = await uploadBillFile(v.file);
+      if (b?.file_path) old.push(b.file_path);
+      row.file_path = u.path; row.file_name = u.name;
+    }
+    if (v.receipt) {
+      toast('Caricamento ricevuta…');
+      const u = await uploadBillFile(v.receipt);
+      if (b?.receipt_path) old.push(b.receipt_path);
+      row.receipt_path = u.path; row.receipt_name = u.name;
+    }
+  } catch (err) {
+    // annulla i file appena caricati, così non restano orfani
+    const fresh = [row.file_path, row.receipt_path].filter(Boolean);
+    if (fresh.length) await sb.storage.from(BILLS).remove(fresh);
+    return toast('File non caricato: ' + err.message);
   }
   let bill;
   if (b) { check(await sb.from('bills').update(row).eq('id', b.id)); bill = { ...b, ...row }; }
   else [bill] = check(await sb.from('bills').insert(row).select());
+  if (old.length) await sb.storage.from(BILLS).remove(old);
+  // bolletta già pagata: il movimento collegato segue importo, voce e descrizione
+  if (b?.paid_at && b.transaction_id)
+    check(await sb.from('transactions').update({ amount: row.amount, category_id: row.category_id, note: row.description }).eq('id', b.transaction_id));
   if (r.action === 'pay') await payBill(bill);
-  else toast(b ? 'Bolletta aggiornata' : 'Bolletta salvata');
+  else toast(v.receipt && !b?.receipt_path ? 'Ricevuta allegata' : b ? 'Bolletta aggiornata' : 'Bolletta salvata');
   renderBills();
 }
 
@@ -934,7 +967,12 @@ async function payBill(b) {
     kind: 'expense', amount: b.amount, category_id: b.category_id, account_id, date: today, note: b.description
   }).select());
   check(await sb.from('bills').update({ paid_at: today, transaction_id: tx.id }).eq('id', b.id));
-  toast(`Pagata: −${money(b.amount)} · ${accById(account_id).name}`);
+  const msg = `Pagata: −${money(b.amount)} · ${accById(account_id).name}`;
+  if (b.receipt_path) toast(msg);
+  else toast(msg, 'Allega ricevuta', async () => {
+    await loadBills();
+    editBill(S.bills.find(x => x.id === b.id));
+  });
 }
 
 // ---------- IMPOSTAZIONI ----------
