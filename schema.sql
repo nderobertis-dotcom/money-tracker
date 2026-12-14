@@ -35,8 +35,8 @@ create table public.recurring (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   kind text not null check (kind in ('expense','income')),
   amount numeric(12,2) not null check (amount > 0),
-  category_id uuid references public.categories(id) on delete set null,
-  account_id uuid not null references public.accounts(id) on delete cascade,
+  category_id uuid references public.categories(id) on delete restrict,
+  account_id uuid not null references public.accounts(id) on delete restrict,
   note text,
   day_of_month int not null check (day_of_month between 1 and 28),
   start_date date not null default current_date,
@@ -53,7 +53,7 @@ create table public.transactions (
   date date not null default current_date,
   kind text not null check (kind in ('expense','income','transfer')),
   amount numeric(12,2) not null check (amount > 0),
-  category_id uuid references public.categories(id) on delete set null,
+  category_id uuid references public.categories(id) on delete restrict,
   account_id uuid not null references public.accounts(id) on delete restrict,
   to_account_id uuid references public.accounts(id) on delete restrict,
   note text,
@@ -121,3 +121,42 @@ select
   coalesce(sum(amount) filter (where kind = 'expense'), 0) as expense
 from public.transactions
 group by 1;
+
+-- ------------------------------------------------------------
+-- Bollette da pagare, con allegato nell'archivio privato "bollette"
+-- ------------------------------------------------------------
+create table public.bills (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  description text not null,
+  amount numeric(12,2) not null check (amount > 0),
+  due_date date not null,
+  category_id uuid references public.categories(id) on delete restrict,
+  file_path text,
+  file_name text,
+  paid_at date,
+  transaction_id uuid references public.transactions(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index bills_user_due on public.bills (user_id, due_date);
+create index bills_category on public.bills (category_id);
+create index bills_transaction on public.bills (transaction_id);
+
+alter table public.bills enable row level security;
+create policy own_rows on public.bills for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- archivio file privato: ogni utente legge e scrive solo nella cartella col proprio id
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('bollette', 'bollette', false, 10485760,
+        array['application/pdf','image/jpeg','image/png','image/webp','image/heic','image/heif']);
+
+create policy bollette_select on storage.objects for select to authenticated
+  using (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy bollette_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy bollette_update on storage.objects for update to authenticated
+  using (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy bollette_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);

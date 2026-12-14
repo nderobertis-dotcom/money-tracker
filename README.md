@@ -19,20 +19,26 @@ Al primo accesso vengono creati 3 conti (Contanti, Conto corrente, Carta) e un s
 
 ## Uso quotidiano
 
-Scrivi l'importo, tocca la categoria: il movimento è salvato. "Annulla" nel messaggio in basso per correggere subito.
-Data, conto e nota sono sotto "Data, conto e nota" solo quando servono.
+Scrivi l'importo, tocca la voce, poi scegli il conto ("Come hai pagato?" / "Come hai incassato?").
+"Annulla" nel messaggio in basso per correggere subito. Data e nota sono sotto "Data e nota" solo quando servono.
+Tocca un movimento per cambiarne importo, voce, conto, data o nota.
 
-## Importare le spese annotate altrove
+## Riepilogo
 
-Impostazioni → Importa. Una riga per movimento, separatore `;`:
+Tre periodi: **Mese**, **Anno**, **Totale**. Entrate, uscite, risparmio; patrimonio a inizio e fine periodo per conto;
+totali per voce di uscita e di entrata; andamento.
 
-```
-01/10;12,50;Spesa;Coop
-02/10;3,20;Ristoranti
-05/10;+1500;Stipendio
-```
+## Bollette
 
-Importo senza segno = uscita, con `+` = entrata. Categorie non riconosciute finiscono in "Altro".
+Scheda **Bollette**: descrizione, importo, scadenza, voce di spesa e allegato (foto o PDF, max 10 MB).
+Gli allegati stanno nell'archivio privato `bollette` di Supabase: ognuno vede solo i propri, e si aprono con un link valido 5 minuti.
+**Salva e paga** chiede il conto e registra l'uscita in automatico. Il numero rosso sulla scheda indica le bollette scadute o in scadenza entro 7 giorni.
+
+## Conti e voci
+
+Si aggiungono e modificano da **Conti** e da **Impostazioni**, o con "＋ Nuova voce" nella schermata Aggiungi.
+Si eliminano solo se mai usati (movimenti, ricorrenti, bollette): il blocco è anche nel database. Quelli usati si archiviano.
+Di una voce già usata non si possono cambiare nome e tipo.
 
 ## Limiti noti (v1)
 

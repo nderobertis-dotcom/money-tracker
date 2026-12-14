@@ -11,8 +11,8 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--text:#16181d;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--on-accent:#fff;--red:#dc2626;--green:#15803d}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#e8eaed;--muted:#9aa0a6;--line:#2a2e36;--accent:#2dd4bf;--on-accent:#042f2e;--red:#f87171;--green:#4ade80}}
+:root{--bg:#f6f7f9;--card:#fff;--text:#16181d;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--on-accent:#fff;--red:#dc2626;--green:#15803d;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#e8eaed;--muted:#9aa0a6;--line:#2a2e36;--accent:#2dd4bf;--on-accent:#042f2e;--red:#f87171;--green:#4ade80;--warn:#fbbf24}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
@@ -38,7 +38,7 @@ label{display:block;font-size:.85rem;color:var(--muted);margin:10px 0 4px}
 .chip .i{font-size:1.5rem}
 .chip:active{background:var(--line)}
 .chip.add{border-style:dashed;color:var(--muted)}
-.row[data-id]::after,.row[data-acc]::after,.row[data-cat]::after,.row[data-rec]::after{content:'›';color:var(--muted);font-size:1.4rem;line-height:1;margin-left:2px}
+.row[data-bill]::after,.row[data-id]::after,.row[data-acc]::after,.row[data-cat]::after,.row[data-rec]::after{content:'›';color:var(--muted);font-size:1.4rem;line-height:1;margin-left:2px}
 input[readonly]{opacity:.6}
 .row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
@@ -47,7 +47,7 @@ input[readonly]{opacity:.6}
 .grow{flex:1;min-width:0}
 .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .amt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.neg{color:var(--red)}.pos{color:var(--green)}
+.neg{color:var(--red)}.pos{color:var(--green)}.warn{color:var(--warn)}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:5px}
 .bar>div{height:100%;background:var(--accent)}
 .bar.share>div{background:var(--muted)}
@@ -56,8 +56,9 @@ input[readonly]{opacity:.6}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
 .stats b{display:block;font-size:1.05rem;font-variant-numeric:tabular-nums}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:10}
-nav.tabs button{flex:1;border:0;border-radius:0;background:transparent;padding:9px 0 11px;font-size:.72rem;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+nav.tabs button{position:relative;flex:1;border:0;border-radius:0;background:transparent;padding:9px 0 11px;font-size:.72rem;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
 nav.tabs button .i{font-size:1.3rem;filter:grayscale(1);opacity:.7}
+nav.tabs .badge{position:absolute;top:4px;left:50%;margin-left:6px;background:var(--red);color:#fff;border-radius:9px;font-size:.65rem;line-height:1;padding:3px 5px;font-weight:700}
 nav.tabs button.on{color:var(--accent);font-weight:600}
 nav.tabs button.on .i{filter:none;opacity:1}
 .monthnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -160,6 +161,16 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;padding:12px 0
       <div class="actions"><button id="addAcc">+ Nuovo conto</button></div></div>
   </section>
 
+  <!-- BOLLETTE -->
+  <section id="tab-bills" class="hidden">
+    <div class="card">
+      <div class="split" style="align-items:baseline;margin-bottom:6px"><h2 style="margin:0">Da pagare</h2><span class="amt neg" id="billsDue"></span></div>
+      <div id="billsOpen"></div>
+      <div class="actions"><button class="primary sp" id="addBill">+ Nuova bolletta</button></div>
+    </div>
+    <div class="card"><h2>Pagate</h2><div id="billsPaid"></div></div>
+  </section>
+
   <!-- IMPOSTAZIONI -->
   <section id="tab-settings" class="hidden">
     <div class="card"><h2>Categorie</h2>
@@ -179,6 +190,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;padding:12px 0
 <nav class="tabs hidden" id="tabs">
   <button data-tab="add" class="on"><span class="i">➕</span>Aggiungi</button>
   <button data-tab="month"><span class="i">📊</span>Riepilogo</button>
+  <button data-tab="bills"><span class="i">🧾</span>Bollette<span class="badge hidden" id="billsBadge"></span></button>
   <button data-tab="accounts"><span class="i">🏦</span>Conti</button>
   <button data-tab="settings"><span class="i">⚙️</span>Impostazioni</button>
 </nav>
@@ -287,6 +299,7 @@ $('#loginForm').onsubmit = async e => {
 let started = false;
 sb.auth.onAuthStateChange((_ev, session) => {
   // setTimeout: evita di chiamare Supabase dentro il callback (deadlock noto)
+  if (session) S.uid = session.user.id;
   if (session && !started) { started = true; setTimeout(start, 0); }
   if (!session) { started = false; showLogin(); }
 });
@@ -301,6 +314,7 @@ async function start() {
   $('#date').value = ymd(new Date());
   renderAddForm();
   showTab('add');
+  loadBills().catch(console.error);
 }
 
 async function loadRefs() {
@@ -355,13 +369,13 @@ async function generateRecurring() {
 // ---------- tab ----------
 function showTab(tab) {
   S.tab = tab;
-  ['add', 'month', 'accounts', 'settings'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  ['add', 'month', 'bills', 'accounts', 'settings'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   window.scrollTo(0, 0);
   refreshTab();
 }
 function refreshTab() {
-  const fn = { add: renderRecent, month: renderMonth, accounts: renderAccounts, settings: renderSettings }[S.tab];
+  const fn = { add: renderRecent, month: renderMonth, bills: renderBills, accounts: renderAccounts, settings: renderSettings }[S.tab];
   fn().catch(e => console.error(e));
 }
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
@@ -706,14 +720,16 @@ function renderTrend(txAll) {
 
 // ---------- utilizzo di conti e categorie (per consentire l'eliminazione) ----------
 async function loadUsage() {
-  const [tx, rec] = await Promise.all([
+  const [tx, rec, bills] = await Promise.all([
     fetchAll(() => sb.from('transactions').select('category_id,account_id,to_account_id').order('id')),
-    fetchAll(() => sb.from('recurring').select('category_id,account_id').order('id'))
+    fetchAll(() => sb.from('recurring').select('category_id,account_id').order('id')),
+    fetchAll(() => sb.from('bills').select('category_id').order('id'))
   ]);
   const cat = {}, acc = {};
   const add = (m, k) => { if (k) m[k] = (m[k] || 0) + 1; };
   tx.forEach(t => { add(cat, t.category_id); add(acc, t.account_id); add(acc, t.to_account_id); });
   rec.forEach(r => { add(cat, r.category_id); add(acc, r.account_id); });
+  bills.forEach(b => add(cat, b.category_id));
   S.usage = { cat, acc };
   return S.usage;
 }
@@ -763,6 +779,162 @@ async function editAccount(a) {
     else check(await sb.from('accounts').insert(row));
   } else return;
   await loadRefs(); renderAddForm(); refreshTab();
+}
+
+// ---------- BOLLETTE ----------
+const BILLS = 'bollette';
+const daysTo = d => Math.round((parseYmd(d) - parseYmd(ymd(new Date()))) / 86400000);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function dueLabel(b) {
+  if (b.paid_at) return `pagata il ${fmtDay(b.paid_at)}`;
+  const n = daysTo(b.due_date);
+  if (n < 0) return `<b class="neg">scaduta da ${plural(-n, 'giorno', 'giorni')}</b>`;
+  if (n === 0) return '<b class="neg">scade oggi</b>';
+  if (n <= 7) return `<b class="warn">scade tra ${plural(n, 'giorno', 'giorni')}</b>`;
+  return `scade il ${fmtDay(b.due_date)}`;
+}
+function billRow(b) {
+  return `<div class="row" data-bill="${b.id}"><span class="ic">${b.file_path ? '📎' : '🧾'}</span>
+    <div class="grow"><div class="t">${esc(b.description)}</div><div class="muted t">${dueLabel(b)}</div></div>
+    <span class="amt${b.paid_at ? ' muted' : ''}">${money(b.amount)}</span></div>`;
+}
+async function loadBills() {
+  S.bills = check(await sb.from('bills').select('*').order('due_date').order('created_at'));
+  const n = S.bills.filter(b => !b.paid_at && daysTo(b.due_date) <= 7).length;
+  $('#billsBadge').textContent = n;
+  $('#billsBadge').classList.toggle('hidden', !n);
+  return S.bills;
+}
+async function renderBills() {
+  await loadBills();
+  const open = S.bills.filter(b => !b.paid_at);
+  const paid = S.bills.filter(b => b.paid_at).sort((a, b) => b.paid_at.localeCompare(a.paid_at)).slice(0, 20);
+  const tot = open.reduce((s, b) => s + +b.amount, 0);
+  $('#billsDue').textContent = open.length ? money(tot) : '';
+  $('#billsOpen').innerHTML = open.map(billRow).join('') || '<p class="muted">Nessuna bolletta da pagare.</p>';
+  $('#billsPaid').innerHTML = paid.map(billRow).join('') || '<p class="muted">Nessuna bolletta pagata.</p>';
+}
+$('#billsOpen').onclick = $('#billsPaid').onclick = e => {
+  const r = e.target.closest('.row[data-bill]');
+  if (r) editBill(S.bills.find(b => b.id === r.dataset.bill));
+};
+$('#addBill').onclick = () => editBill(null);
+
+function defaultBillCategory() {
+  const exp = S.categories.filter(c => c.kind === 'expense' && !c.archived);
+  return (exp.find(c => /bollet/i.test(c.name)) || exp.find(c => /casa/i.test(c.name)) || exp[0])?.id;
+}
+
+// apre l'allegato in una nuova scheda con un link temporaneo (5 minuti)
+async function openBillFile(b) {
+  const w = window.open('', '_blank');   // aperta subito: dopo un'attesa il browser la bloccherebbe
+  const { data, error } = await sb.storage.from(BILLS).createSignedUrl(b.file_path, 300);
+  if (error) { if (w) w.close(); return toast('Allegato non disponibile: ' + error.message); }
+  if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
+}
+
+function billDialog(b, paidInfo) {
+  return new Promise(resolve => {
+    const dlg = $('#dlg'), f = $('#dlgForm');
+    const cats = S.categories.filter(c => c.kind === 'expense' && (!c.archived || c.id === b?.category_id));
+    const catSel = b?.category_id ?? defaultBillCategory();
+    f.innerHTML = `<h2>${b ? 'Bolletta' : 'Nuova bolletta'}</h2>
+      ${paidInfo ? `<p class="muted" style="margin:0 0 4px">${esc(paidInfo)}</p>` : ''}
+      <label for="b_desc">Descrizione</label><input id="b_desc" name="description" autocomplete="off" placeholder="Enel luce novembre" value="${esc(b?.description ?? '')}">
+      <label for="b_amount">Importo</label><input id="b_amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${b ? amountStr(b.amount) : ''}">
+      <label for="b_due">Scadenza</label><input id="b_due" name="due_date" type="date" value="${b?.due_date ?? ''}">
+      <label for="b_cat">Voce di spesa</label><select id="b_cat" name="category_id">${cats.map(c =>
+        `<option value="${c.id}"${c.id === catSel ? ' selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</select>
+      <label for="b_file">${b?.file_path ? 'Sostituisci allegato' : 'Allegato (foto o PDF, max 10 MB)'}</label>
+      <input id="b_file" name="file" type="file" accept="application/pdf,image/*">
+      ${b?.file_path ? `<div class="actions" style="margin-top:8px"><button type="button" id="b_open">📎 Apri ${esc(b.file_name || 'allegato')}</button></div>` : ''}
+      <p id="b_err" class="neg" style="margin:10px 0 0;font-size:.88rem"></p>
+      <div class="actions">${b ? '<button value="delete" class="danger" formnovalidate>Elimina</button>' : ''}
+        <span class="sp"></span><button value="cancel" formnovalidate>Annulla</button>
+        <button value="save"${b?.paid_at ? ' class="primary"' : ''}>Salva</button>
+        ${b?.paid_at ? '' : '<button value="pay" class="primary">Salva e paga</button>'}</div>`;
+    if (b?.file_path) $('#b_open').onclick = () => openBillFile(b);
+    f.oninput = () => { $('#b_err').textContent = ''; };
+    // Invio in un campo non deve attivare il primo pulsante (Elimina)
+    f.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
+    let values = null;
+    f.onsubmit = e => {
+      const action = e.submitter?.value;
+      if (action !== 'save' && action !== 'pay') return;
+      const v = {
+        description: f.elements.description.value.trim(),
+        amount: parseAmount(f.elements.amount.value),
+        due_date: f.elements.due_date.value,
+        category_id: f.elements.category_id.value || null,
+        file: f.elements.file.files[0] || null
+      };
+      const err = !v.description ? 'Inserisci una descrizione'
+        : !v.amount ? 'Inserisci un importo valido'
+        : !v.due_date ? 'Inserisci la scadenza'
+        : v.file && v.file.size > 10 * 1024 * 1024 ? 'Il file supera i 10 MB'
+        : '';
+      if (err) { e.preventDefault(); $('#b_err').textContent = err; return; }
+      values = v;
+    };
+    dlg.onclose = () => {
+      f.onsubmit = null; f.oninput = null; f.onkeydown = null;
+      resolve({ action: dlg.returnValue || 'cancel', values });
+    };
+    dlg.returnValue = '';
+    dlg.showModal();
+  });
+}
+
+async function editBill(b) {
+  let paidInfo = null;
+  if (b?.paid_at) {
+    paidInfo = `Pagata il ${fmtDay(b.paid_at)}`;
+    if (b.transaction_id) {
+      const { data: t } = await sb.from('transactions').select('account_id').eq('id', b.transaction_id).maybeSingle();
+      if (t) paidInfo += ` con ${accById(t.account_id)?.name ?? '?'}`;
+    }
+    paidInfo += '. L\'uscita è già registrata nei movimenti.';
+  }
+  const r = await billDialog(b, paidInfo);
+  if (r.action === 'delete') {
+    if (!confirm(b.paid_at ? 'Eliminare la bolletta? Il pagamento registrato resta nei movimenti.' : 'Eliminare la bolletta e il suo allegato?')) return;
+    if (b.file_path) await sb.storage.from(BILLS).remove([b.file_path]);
+    check(await sb.from('bills').delete().eq('id', b.id));
+    toast('Bolletta eliminata');
+    return renderBills();
+  }
+  if (r.action !== 'save' && r.action !== 'pay') return;
+  const v = r.values;
+  const row = { description: v.description, amount: v.amount, due_date: v.due_date, category_id: v.category_id };
+  if (v.file) {
+    const ext = (v.file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const path = `${S.uid}/${crypto.randomUUID()}.${ext}`;
+    toast('Caricamento allegato…');
+    const { error } = await sb.storage.from(BILLS).upload(path, v.file, { contentType: v.file.type || undefined });
+    if (error) return toast('Allegato non caricato: ' + error.message);
+    if (b?.file_path) await sb.storage.from(BILLS).remove([b.file_path]);
+    row.file_path = path; row.file_name = v.file.name;
+  }
+  let bill;
+  if (b) { check(await sb.from('bills').update(row).eq('id', b.id)); bill = { ...b, ...row }; }
+  else [bill] = check(await sb.from('bills').insert(row).select());
+  if (r.action === 'pay') await payBill(bill);
+  else toast(b ? 'Bolletta aggiornata' : 'Bolletta salvata');
+  renderBills();
+}
+
+// registra l'uscita sul conto scelto e segna la bolletta come pagata
+async function payBill(b) {
+  const cat = catById(b.category_id);
+  const account_id = await askAccount('expense', +b.amount, cat);
+  if (!account_id) return toast('Bolletta salvata, non ancora pagata');
+  store.set('lastAccount', account_id);
+  const today = ymd(new Date());
+  const [tx] = check(await sb.from('transactions').insert({
+    kind: 'expense', amount: b.amount, category_id: b.category_id, account_id, date: today, note: b.description
+  }).select());
+  check(await sb.from('bills').update({ paid_at: today, transaction_id: tx.id }).eq('id', b.id));
+  toast(`Pagata: −${money(b.amount)} · ${accById(account_id).name}`);
 }
 
 // ---------- IMPOSTAZIONI ----------
@@ -897,6 +1069,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden || !started) return;
   if (!$('#more').open) $('#date').value = ymd(new Date());
   generateRecurring().then(refreshTab).catch(console.error);
+  loadBills().catch(console.error);
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
