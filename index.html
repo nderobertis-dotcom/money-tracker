@@ -150,6 +150,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;padding:12px 0
     </div>
     <div class="card"><h2>Entrate per categoria</h2><div id="monthInc"></div></div>
     <div class="card" id="listCard"><h2>Movimenti</h2><div id="monthList"></div></div>
+    <div class="card hidden" id="fuelCard"><h2>⛽ Consumi auto</h2><div id="fuelBox"></div></div>
     <div class="card"><h2 id="trendTitle">Andamento</h2><div id="trend"></div></div>
   </section>
 
@@ -458,13 +459,19 @@ async function quickSave(catId) {
   if (!amount) return nudge();
   if (!activeAccs().length) return toast('Crea prima un conto');
   const c = catById(catId);
+  let fuel = {};
+  if (S.kind === 'expense' && isFuelCat(c)) {
+    fuel = await askFuel(amount, c, await lastFuel());
+    if (!fuel) return;       // annullato: l'importo resta
+  }
   const account_id = await askAccount(S.kind, amount, c);
   if (!account_id) return;   // annullato: l'importo resta, si può riprovare
   store.set('lastAccount', account_id);
   await insertTx({
     kind: S.kind, amount, category_id: catId, account_id,
     date: $('#date').value || ymd(new Date()),
-    note: $('#note').value.trim() || null
+    note: $('#note').value.trim() || null,
+    ...fuel
   }, `${S.kind === 'expense' ? '−' : '+'}${money(amount)} · ${c ? c.name : ''} · ${accById(account_id).name}`);
 }
 $('#trSave').onclick = async () => {
@@ -491,7 +498,9 @@ function txHtml(t, showDate) {
     sign = t.kind === 'expense' ? '−' : '+';
     cls = t.kind === 'expense' ? 'neg' : 'pos';
   }
-  const sub = [showDate ? fmtDay(t.date) : '', t.kind !== 'transfer' ? a?.name : '', t.note, t.recurring_id ? 'ricorrente' : '']
+  const fuelInfo = t.fuel_price ? `${dec(fuelLiters(t), 1)} l a ${dec(t.fuel_price, 3)} €/l` : '';
+  const kmInfo = t.odometer_km != null ? `${kmFmt(t.odometer_km)} km` : '';
+  const sub = [showDate ? fmtDay(t.date) : '', t.kind !== 'transfer' ? a?.name : '', fuelInfo, kmInfo, t.note, t.recurring_id ? 'ricorrente' : '']
     .filter(Boolean).map(esc).join(' · ');
   return `<div class="row" data-id="${t.id}"><span class="ic">${esc(icon)}</span>
     <div class="grow"><div class="t">${esc(title)}</div><div class="muted t">${sub}</div></div>
@@ -549,6 +558,10 @@ async function editTx(id) {
                   options: [['', '— Nessuna —'], ...S.categories.filter(c => c.kind === t.kind).map(c => [c.id, `${c.icon} ${c.name}`])] },
                 { name: 'account_id', label: 'Conto', type: 'select', options: accOpts, value: t.account_id });
   }
+  const fuelTx = t.kind === 'expense' && (isFuelCat(catById(t.category_id)) || t.fuel_price || t.odometer_km != null);
+  if (fuelTx) fields.push(
+    { name: 'fuel_price', label: 'Prezzo al litro (€) — solo carburante', type: 'amount', value: t.fuel_price ? dec(t.fuel_price, 3) : '' },
+    { name: 'odometer_km', label: 'Chilometri sul contachilometri', type: 'number', value: t.odometer_km ?? '' });
   fields.push({ name: 'note', label: 'Nota', value: t.note });
   const r = await formDialog(KIND_LABEL[t.kind], fields, { deletable: true });
   if (r.action === 'delete') {
@@ -560,9 +573,154 @@ async function editTx(id) {
     if (t.kind === 'transfer' && v.account_id === v.to_account_id) return toast('Scegli due conti diversi');
     const upd = { amount, date: v.date || t.date, account_id: v.account_id, note: v.note || null };
     if (t.kind === 'transfer') upd.to_account_id = v.to_account_id; else upd.category_id = v.category_id || null;
+    if (fuelTx) {
+      const stillFuel = isFuelCat(catById(upd.category_id));
+      const p = v.fuel_price ? parsePrice(v.fuel_price) : null, km = v.odometer_km ? parseKm(v.odometer_km) : null;
+      if (stillFuel && v.fuel_price && (!p || p < 0.5 || p > 5)) return toast('Prezzo al litro non valido (es. 1,849)');
+      if (stillFuel && v.odometer_km && km == null) return toast('Chilometri non validi');
+      upd.fuel_price = stillFuel ? p : null;
+      upd.odometer_km = stillFuel ? km : null;
+    }
     check(await sb.from('transactions').update(upd).eq('id', id));
   } else return;
   refreshTab();
+}
+
+// ---------- CARBURANTE: prezzo al litro, chilometri e consumi ----------
+const FUEL_RE = /carburant|benzin|gasolio|diesel|gpl|metano|rifornim/i;
+const isFuelCat = c => !!c && c.kind === 'expense' && FUEL_RE.test(c.name);
+const kmFmt = n => Number(n).toLocaleString('it-IT', { useGrouping: 'always' });
+const dec = (n, d) => Number(n).toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' });
+// "1,849" / "1.849" -> 1.849 (tre decimali, per il prezzo al litro)
+function parsePrice(s) {
+  s = String(s ?? '').trim().replace(/[€\s]/g, '').replace(',', '.');
+  const n = Number(s);
+  return s && Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : null;
+}
+const parseKm = s => {
+  const n = Number(String(s ?? '').replace(/[.\s]/g, '').replace(',', '.'));
+  return Number.isInteger(n) && n >= 0 ? n : null;
+};
+const fuelLiters = t => t.fuel_price ? +t.amount / +t.fuel_price : null;
+
+// ultimo rifornimento con chilometri, escluso quello che si sta modificando
+async function lastFuel(excludeId) {
+  let q = sb.from('transactions').select('id,date,amount,fuel_price,odometer_km')
+    .not('odometer_km', 'is', null).order('odometer_km', { ascending: false }).limit(2);
+  const rows = check(await q);
+  return rows.find(r => r.id !== excludeId) || null;
+}
+
+// chiede prezzo al litro e chilometri; null = annullato, {} = saltato
+function askFuel(amount, cat, prev, current) {
+  return new Promise(resolve => {
+    const dlg = $('#dlg'), f = $('#dlgForm');
+    f.innerHTML = `<h2>Rifornimento</h2>
+      <p class="muted" style="margin:0">−${money(amount)} · ${esc(cat ? cat.icon + ' ' + cat.name : '')}</p>
+      <label for="f_price">Prezzo al litro (€)</label>
+      <input id="f_price" name="price" inputmode="decimal" autocomplete="off" placeholder="${prev?.fuel_price ? dec(prev.fuel_price, 3) : '1,849'}" value="${current?.fuel_price ? dec(current.fuel_price, 3) : ''}">
+      <label for="f_km">Chilometri sul contachilometri</label>
+      <input id="f_km" name="km" inputmode="numeric" autocomplete="off" placeholder="${prev ? kmFmt(prev.odometer_km) : '123.456'}" value="${current?.odometer_km ?? ''}">
+      <p class="muted" id="f_info" style="margin:8px 0 0">${prev ? `Ultimo rifornimento: ${kmFmt(prev.odometer_km)} km il ${fmtDay(prev.date)}` : 'Primo rifornimento registrato: i consumi si calcolano dal prossimo.'}</p>
+      <p id="f_err" class="neg" style="margin:8px 0 0;font-size:.88rem"></p>
+      <div class="actions"><button value="skip" formnovalidate>Salta</button><span class="sp"></span>
+        <button value="cancel" formnovalidate>Annulla</button><button value="ok" class="primary">Continua</button></div>`;
+    const info = () => {
+      const p = parsePrice(f.elements.price.value), km = parseKm(f.elements.km.value);
+      const parts = [];
+      if (p) parts.push(`≈ ${dec(amount / p, 2)} litri`);
+      if (prev && km != null && km > prev.odometer_km) {
+        const dist = km - prev.odometer_km;
+        parts.push(`${kmFmt(dist)} km dall'ultimo`);
+        if (p) parts.push(`${dec(dist / (amount / p), 1)} km/l`);
+      }
+      $('#f_info').textContent = parts.length ? parts.join(' · ')
+        : prev ? `Ultimo rifornimento: ${kmFmt(prev.odometer_km)} km il ${fmtDay(prev.date)}` : 'Primo rifornimento registrato: i consumi si calcolano dal prossimo.';
+    };
+    f.oninput = () => { $('#f_err').textContent = ''; info(); };
+    f.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); };
+    let values = null;
+    f.onsubmit = e => {
+      const a = e.submitter?.value;
+      if (a !== 'ok') return;
+      const rawP = f.elements.price.value.trim(), rawK = f.elements.km.value.trim();
+      const p = rawP ? parsePrice(rawP) : null, km = rawK ? parseKm(rawK) : null;
+      const err = rawP && !p ? 'Prezzo al litro non valido'
+        : p && (p < 0.5 || p > 5) ? 'Il prezzo al litro sembra sbagliato (es. 1,849)'
+        : rawK && km == null ? 'Chilometri non validi: solo numeri interi'
+        : prev && km != null && km <= prev.odometer_km ? `I km devono superare l'ultimo rifornimento (${kmFmt(prev.odometer_km)} km)`
+        : prev && km != null && km - prev.odometer_km > 3000 ? `${kmFmt(km - prev.odometer_km)} km dall'ultimo rifornimento: controlla il numero`
+        : '';
+      if (err && !(err.includes('controlla') && f.dataset.warned === '1')) {
+        if (err.includes('controlla')) f.dataset.warned = '1';   // avviso: al secondo "Continua" si accetta
+        e.preventDefault(); $('#f_err').textContent = err; return;
+      }
+      values = { fuel_price: p, odometer_km: km };
+    };
+    dlg.onclose = () => {
+      f.onsubmit = f.oninput = f.onkeydown = null; delete f.dataset.warned;
+      const a = dlg.returnValue;
+      resolve(a === 'ok' ? values : a === 'skip' ? {} : null);
+    };
+    dlg.returnValue = '';
+    dlg.showModal();
+    info();
+  });
+}
+
+// consumi: ogni tratta va dal rifornimento precedente al successivo e usa i litri di quest'ultimo
+// (esatto facendo sempre il pieno; con rifornimenti parziali la media su più tratte resta affidabile)
+function fuelStats(txAll, start, end) {
+  const inP = t => (!start || t.date >= start) && (!end || t.date < end);
+  const fuel = txAll.filter(t => t.kind === 'expense' && isFuelCat(catById(t.category_id)));
+  if (!fuel.length) return null;
+  const withKm = fuel.filter(t => t.odometer_km != null).sort((a, b) => a.odometer_km - b.odometer_km);
+  const segs = [];
+  for (let i = 1; i < withKm.length; i++) {
+    const t = withKm[i], p = withKm[i - 1], l = fuelLiters(t);
+    const dist = t.odometer_km - p.odometer_km;
+    if (l && dist > 0) segs.push({ t, dist, l, eur: +t.amount });
+  }
+  const pSegs = segs.filter(s => inP(s.t));
+  const pFuel = fuel.filter(inP);
+  const priced = pFuel.filter(t => t.fuel_price);
+  return {
+    spent: pFuel.reduce((s, t) => s + +t.amount, 0),
+    count: pFuel.length,
+    liters: priced.reduce((s, t) => s + fuelLiters(t), 0),
+    avgPrice: priced.length ? priced.reduce((s, t) => s + +t.amount, 0) / priced.reduce((s, t) => s + fuelLiters(t), 0) : null,
+    dist: pSegs.reduce((s, x) => s + x.dist, 0),
+    segL: pSegs.reduce((s, x) => s + x.l, 0),
+    segEur: pSegs.reduce((s, x) => s + x.eur, 0),
+    segs: pSegs.slice(-6).reverse(),
+    missing: pFuel.filter(t => !t.fuel_price || t.odometer_km == null).length,
+    lastKm: withKm.length ? withKm[withKm.length - 1].odometer_km : null
+  };
+}
+
+function renderFuel(txAll, start, end) {
+  const st = fuelStats(txAll, start, end);
+  $('#fuelCard').classList.toggle('hidden', !st || !st.count);
+  if (!st || !st.count) return;
+  const kmL = st.segL ? st.dist / st.segL : null;
+  const tile = (label, val) => `<div><span class="muted">${label}</span><b>${val}</b></div>`;
+  $('#fuelBox').innerHTML = `
+    <div class="stats" style="margin-bottom:10px">
+      ${tile('Consumo medio', kmL ? `${dec(kmL, 1)} km/l` : '—')}
+      ${tile('Ogni 100 km', kmL ? `${dec(100 / kmL, 1)} l` : '—')}
+      ${tile('Costo al km', st.dist ? `${dec(st.segEur / st.dist, 3)} €` : '—')}
+    </div>
+    <div class="row"><div class="grow">Speso in carburante</div><span class="amt">${money(st.spent)}</span></div>
+    <div class="row"><div class="grow">Rifornimenti</div><span class="amt">${st.count}</span></div>
+    <div class="row"><div class="grow">Litri</div><span class="amt">${st.liters ? dec(st.liters, 1) : '—'}</span></div>
+    <div class="row"><div class="grow">Prezzo medio al litro</div><span class="amt">${st.avgPrice ? dec(st.avgPrice, 3) + ' €' : '—'}</span></div>
+    <div class="row"><div class="grow">Km percorsi (tra rifornimenti)</div><span class="amt">${st.dist ? kmFmt(st.dist) : '—'}</span></div>
+    ${st.lastKm != null ? `<div class="row"><div class="grow">Ultimo contachilometri</div><span class="amt">${kmFmt(st.lastKm)} km</span></div>` : ''}
+    ${st.segs.length ? `<h3>Ultime tratte</h3>` + st.segs.map(x => `<div class="row"><div class="grow">
+        <div class="t">${fmtDay(x.t.date)} · ${kmFmt(x.dist)} km</div>
+        <div class="muted t">${dec(x.l, 1)} l · ${dec(+x.t.fuel_price, 3)} €/l · ${money(x.eur)}</div></div>
+        <span class="amt">${dec(x.dist / x.l, 1)} km/l</span></div>`).join('') : ''}
+    <p class="muted" style="margin:8px 0 0">${st.missing ? `${st.missing} ${st.missing === 1 ? 'rifornimento' : 'rifornimenti'} senza prezzo o km: tocca il movimento per completarlo. ` : ''}Il consumo è esatto se fai sempre il pieno; con rifornimenti parziali la media diventa affidabile dopo qualche tratta.</p>`;
 }
 
 // ---------- RIEPILOGO (mese / anno / totale) ----------
@@ -675,6 +833,7 @@ async function renderMonth() {
     }
     $('#monthList').innerHTML = html || '<p class="muted">Nessun movimento.</p>';
   }
+  renderFuel(txAll, start, end);
   renderTrend(txAll);
 }
 

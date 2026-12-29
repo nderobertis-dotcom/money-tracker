@@ -58,6 +58,8 @@ create table public.transactions (
   to_account_id uuid references public.accounts(id) on delete restrict,
   note text,
   recurring_id uuid references public.recurring(id) on delete set null,
+  fuel_price numeric(6,3) check (fuel_price is null or fuel_price > 0),   -- carburante: €/litro
+  odometer_km integer check (odometer_km is null or odometer_km >= 0),   -- carburante: contachilometri
   created_at timestamptz not null default now(),
   constraint transfer_has_target check ((kind = 'transfer') = (to_account_id is not null)),
   constraint transfer_distinct check (to_account_id is null or to_account_id <> account_id),

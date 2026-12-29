@@ -28,6 +28,13 @@ Tocca un movimento per cambiarne importo, voce, conto, data o nota.
 Tre periodi: **Mese**, **Anno**, **Totale**. Entrate, uscite, risparmio; patrimonio a inizio e fine periodo per conto;
 totali per voce di uscita e di entrata; andamento.
 
+## Carburante e consumi
+
+Toccando una voce di carburante (Carburante, Benzina, Gasolio, GPL, Metano…) l'app chiede **prezzo al litro** e **chilometri** sul contachilometri, prima del conto.
+"Salta" registra solo l'importo; i dati si completano dopo toccando il movimento.
+Nel **Riepilogo** la scheda **Consumi auto** mostra km/l, litri ogni 100 km, costo al km, litri, prezzo medio e le ultime tratte.
+Ogni tratta va dal rifornimento precedente a quello attuale e usa i litri di quest'ultimo: esatto facendo sempre il pieno.
+
 ## Bollette
 
 Scheda **Bollette**: descrizione, importo, scadenza, voce di spesa e allegato (foto o PDF, max 10 MB).
