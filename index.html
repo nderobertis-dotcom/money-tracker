@@ -423,7 +423,11 @@ async function insertTx(row, label) {
   if (S.busy) return;
   S.busy = true;
   try {
-    const [ins] = check(await sb.from('transactions').insert(row).select());
+    let res = await sb.from('transactions').insert(row).select();
+    let fuelLost = false;
+    if (isMissingFuelCol(res.error)) { fuelDbMissing = fuelLost = true; res = await sb.from('transactions').insert(stripFuel(row)).select(); }
+    const [ins] = check(res);
+    if (fuelLost) label += ' · ' + FUEL_MISSING_MSG;
     resetAdd();
     toast(label, 'Annulla', async () => {
       check(await sb.from('transactions').delete().eq('id', ins.id));
@@ -581,12 +585,19 @@ async function editTx(id) {
       upd.fuel_price = stillFuel ? p : null;
       upd.odometer_km = stillFuel ? km : null;
     }
-    check(await sb.from('transactions').update(upd).eq('id', id));
+    let res = await sb.from('transactions').update(upd).eq('id', id);
+    if (isMissingFuelCol(res.error)) { fuelDbMissing = true; res = await sb.from('transactions').update(stripFuel(upd)).eq('id', id); toast(FUEL_MISSING_MSG); }
+    check(res);
   } else return;
   refreshTab();
 }
 
 // ---------- CARBURANTE: prezzo al litro, chilometri e consumi ----------
+// se il database non ha ancora le colonne carburante, si salva senza e si avvisa
+let fuelDbMissing = false;
+const isMissingFuelCol = e => !!e && (e.code === 'PGRST204' || e.code === '42703') && /fuel_price|odometer_km/.test(e.message || '');
+const FUEL_MISSING_MSG = 'Prezzo e km non salvati: il database va aggiornato (migrazione-carburante.sql)';
+const stripFuel = row => { const { fuel_price, odometer_km, ...rest } = row; return rest; };
 const FUEL_RE = /carburant|benzin|gasolio|diesel|gpl|metano|rifornim/i;
 const isFuelCat = c => !!c && c.kind === 'expense' && FUEL_RE.test(c.name);
 const kmFmt = n => Number(n).toLocaleString('it-IT', { useGrouping: 'always' });
@@ -607,8 +618,10 @@ const fuelLiters = t => t.fuel_price ? +t.amount / +t.fuel_price : null;
 async function lastFuel(excludeId) {
   let q = sb.from('transactions').select('id,date,amount,fuel_price,odometer_km')
     .not('odometer_km', 'is', null).order('odometer_km', { ascending: false }).limit(2);
-  const rows = check(await q);
-  return rows.find(r => r.id !== excludeId) || null;
+  const { data, error } = await q;
+  if (isMissingFuelCol(error)) { fuelDbMissing = true; return null; }
+  if (error) { toast('Errore: ' + error.message); throw error; }
+  return data.find(r => r.id !== excludeId) || null;
 }
 
 // chiede prezzo al litro e chilometri; null = annullato, {} = saltato
