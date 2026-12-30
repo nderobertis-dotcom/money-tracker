@@ -38,7 +38,7 @@ label{display:block;font-size:.85rem;color:var(--muted);margin:10px 0 4px}
 .chip .i{font-size:1.5rem}
 .chip:active{background:var(--line)}
 .chip.add{border-style:dashed;color:var(--muted)}
-.row[data-bill]::after,.row[data-id]::after,.row[data-acc]::after,.row[data-cat]::after,.row[data-rec]::after{content:'›';color:var(--muted);font-size:1.4rem;line-height:1;margin-left:2px}
+.row[data-ledger]::after,.row[data-entry]::after,.row[data-bill]::after,.row[data-id]::after,.row[data-acc]::after,.row[data-cat]::after,.row[data-rec]::after{content:'›';color:var(--muted);font-size:1.4rem;line-height:1;margin-left:2px}
 input[readonly]{opacity:.6}
 .row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
@@ -160,6 +160,27 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem;padding:12px 0
     <p class="muted" style="margin:0 4px 8px">Tocca un conto per modificarne nome e saldo iniziale.</p>
     <div class="card"><h2>Conti</h2><div id="accList"></div>
       <div class="actions"><button id="addAcc">+ Nuovo conto</button></div></div>
+    <div class="card"><h2>Conti aperti</h2>
+      <p class="muted" style="margin:0 0 4px">Crediti e debiti con altre persone. Non entrano nel patrimonio.</p>
+      <div id="ledgerList"></div>
+      <div class="actions"><button id="addLedger">+ Nuovo conto aperto</button></div></div>
+  </section>
+
+  <!-- CONTO APERTO (dettaglio) -->
+  <section id="tab-ledger" class="hidden">
+    <div class="monthnav">
+      <button id="ledgerBack" aria-label="Torna ai conti">‹ Conti</button>
+      <b id="ledgerName" class="t" style="padding:0 8px;text-transform:none"></b>
+      <button id="ledgerEdit" aria-label="Rinomina o elimina">✎</button>
+    </div>
+    <div class="card">
+      <div class="amt" id="ledgerBal" style="font-size:1.5rem"></div>
+      <div class="split muted" id="ledgerTot" style="margin-top:6px"></div>
+      <div class="actions"><button class="primary sp" id="addEntry">+ Nuova voce</button></div>
+    </div>
+    <div class="card"><h2>Voci</h2>
+      <p class="muted" style="margin:0 0 4px">Dalla più recente. Tocca una voce per modificarla.</p>
+      <div id="entryList"></div></div>
   </section>
 
   <!-- BOLLETTE -->
@@ -213,7 +234,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ---------- utility ----------
 const $ = s => document.querySelector(s);
-const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
+const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
 const money = n => eur.format(Number(n) || 0);
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -370,13 +391,13 @@ async function generateRecurring() {
 // ---------- tab ----------
 function showTab(tab) {
   S.tab = tab;
-  ['add', 'month', 'bills', 'accounts', 'settings'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  ['add', 'month', 'bills', 'accounts', 'ledger', 'settings'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === (tab === 'ledger' ? 'accounts' : tab)));
   window.scrollTo(0, 0);
   refreshTab();
 }
 function refreshTab() {
-  const fn = { add: renderRecent, month: renderMonth, bills: renderBills, accounts: renderAccounts, settings: renderSettings }[S.tab];
+  const fn = { add: renderRecent, month: renderMonth, bills: renderBills, accounts: renderAccounts, ledger: renderLedger, settings: renderSettings }[S.tab];
   fn().catch(e => console.error(e));
 }
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
@@ -923,6 +944,7 @@ async function renderAccounts() {
       <div class="muted t">iniziale ${money(a.initial_balance)} · ${usedLabel(S.usage.acc[a.id])}</div></div>
       <span class="amt${(b[a.id] ?? 0) < 0 ? ' neg' : ''}">${money(b[a.id] ?? 0)}</span></div>`).join('')
     || '<p class="muted">Nessun conto.</p>';
+  await renderLedgers();
 }
 $('#accList').onclick = e => { const r = e.target.closest('.row[data-acc]'); if (r) editAccount(accById(r.dataset.acc)); };
 $('#addAcc').onclick = () => editAccount(null);
@@ -1145,6 +1167,108 @@ async function payBill(b) {
     await loadBills();
     editBill(S.bills.find(x => x.id === b.id));
   });
+}
+
+// ---------- CONTI APERTI (dare/avere con altre persone, fuori dal patrimonio) ----------
+const ledgerMissing = e => !!e && (e.code === 'PGRST205' || e.code === '42P01' || (/ledger/.test(e.message || '') && /schema cache|does not exist/.test(e.message || '')));
+const LEDGER_MISSING_MSG = 'Sezione non ancora attiva: va eseguito migrazione-conti-aperti.sql nel database.';
+function balLabel(v) {
+  if (v > 0.004) return `<span class="pos">ti deve ${money(v)}</span>`;
+  if (v < -0.004) return `<span class="neg">devi ${money(-v)}</span>`;
+  return '<span class="muted">in pari</span>';
+}
+async function renderLedgers() {
+  const l = await sb.from('ledgers').select('*').order('created_at');
+  if (ledgerMissing(l.error)) {
+    $('#ledgerList').innerHTML = `<p class="muted">${LEDGER_MISSING_MSG}</p>`;
+    $('#addLedger').classList.add('hidden');
+    return;
+  }
+  S.ledgers = check(l);
+  $('#addLedger').classList.remove('hidden');
+  const entries = await fetchAll(() => sb.from('ledger_entries').select('ledger_id,amount').order('id'));
+  const sum = {}, cnt = {};
+  entries.forEach(e => { sum[e.ledger_id] = (sum[e.ledger_id] || 0) + +e.amount; cnt[e.ledger_id] = (cnt[e.ledger_id] || 0) + 1; });
+  $('#ledgerList').innerHTML = S.ledgers.map(g => `<div class="row" data-ledger="${g.id}"><div class="grow">
+      <div class="t">${esc(g.name)}</div><div class="muted t">${plural(cnt[g.id] || 0, 'voce', 'voci')}${g.note ? ' · ' + esc(g.note) : ''}</div></div>
+      <span class="amt">${balLabel(sum[g.id] || 0)}</span></div>`).join('')
+    || '<p class="muted">Nessun conto aperto.</p>';
+}
+$('#ledgerList').onclick = e => { const r = e.target.closest('.row[data-ledger]'); if (r) { S.ledgerId = r.dataset.ledger; showTab('ledger'); } };
+$('#addLedger').onclick = () => editLedger(null);
+$('#ledgerBack').onclick = () => showTab('accounts');
+$('#ledgerEdit').onclick = () => editLedger(S.ledgers?.find(g => g.id === S.ledgerId));
+$('#addEntry').onclick = () => editEntry(null);
+
+async function renderLedger() {
+  const l = await sb.from('ledgers').select('*').eq('id', S.ledgerId).maybeSingle();
+  if (ledgerMissing(l.error)) return showTab('accounts');
+  const g = check(l);
+  if (!g) return showTab('accounts');
+  const i = (S.ledgers || []).findIndex(x => x.id === g.id);
+  if (i >= 0) S.ledgers[i] = g; else (S.ledgers = S.ledgers || []).push(g);
+  S.entries = await fetchAll(() => sb.from('ledger_entries').select('*').eq('ledger_id', g.id).order('sort').order('created_at').order('id'));
+  let run = 0, plus = 0, minus = 0;
+  const rows = S.entries.map(e => {
+    const a = +e.amount; run += a; if (a > 0) plus += a; else minus += a;
+    return { e, run };
+  });
+  $('#ledgerName').textContent = g.name;
+  $('#ledgerBal').innerHTML = balLabel(run);
+  $('#ledgerTot').innerHTML = `<span>Voci +: ${money(plus)}</span><span>Voci −: ${money(-minus)}</span>`;
+  $('#entryList').innerHTML = rows.reverse().map(({ e, run }) => `<div class="row" data-entry="${e.id}"><div class="grow">
+      <div class="t">${esc(e.description)}</div>
+      <div class="muted t">${e.date ? fmtDay(e.date) + ' · ' : ''}saldo ${money(run)}</div></div>
+      <span class="amt ${+e.amount > 0 ? 'pos' : 'neg'}">${+e.amount > 0 ? '+' : '−'}${money(Math.abs(e.amount))}</span></div>`).join('')
+    || '<p class="muted">Nessuna voce.</p>';
+}
+$('#entryList').onclick = e => { const r = e.target.closest('.row[data-entry]'); if (r) editEntry(S.entries.find(x => x.id === r.dataset.entry)); };
+
+async function editLedger(g) {
+  const n = g ? (S.entries || []).length : 0;
+  const r = await formDialog(g ? 'Conto aperto' : 'Nuovo conto aperto', [
+    { name: 'name', label: 'Nome (es. la persona)', value: g?.name },
+    { name: 'note', label: 'Nota', value: g?.note }
+  ], { deletable: !!g, note: g ? `Eliminando il conto si cancellano anche le sue ${plural(n, 'voce', 'voci')}.` : null });
+  if (r.action === 'delete') {
+    if (!confirm(`Eliminare "${g.name}" e tutte le sue ${plural(n, 'voce', 'voci')}? Non si può annullare.`)) return;
+    check(await sb.from('ledgers').delete().eq('id', g.id));
+    toast('Conto aperto eliminato');
+    return showTab('accounts');
+  }
+  if (r.action !== 'save') return;
+  if (!r.values.name) return toast('Il nome è obbligatorio');
+  const row = { name: r.values.name, note: r.values.note || null };
+  if (g) { check(await sb.from('ledgers').update(row).eq('id', g.id)); return renderLedger(); }
+  const [ng] = check(await sb.from('ledgers').insert(row).select());
+  S.ledgerId = ng.id; showTab('ledger');
+}
+
+async function editEntry(e) {
+  const r = await formDialog(e ? 'Voce' : 'Nuova voce', [
+    { name: 'description', label: 'Descrizione', value: e?.description, placeholder: 'Accredito, fattura, fitto…' },
+    { name: 'sign', label: 'Effetto sul saldo', type: 'select', value: e && +e.amount < 0 ? 'minus' : 'plus',
+      options: [['plus', '+ aumenta quello che ti deve'], ['minus', '− riduce quello che ti deve']] },
+    { name: 'amount', label: 'Importo', type: 'amount', value: e ? amountStr(Math.abs(e.amount)) : '' },
+    { name: 'date', label: 'Data (facoltativa)', type: 'date', value: e ? (e.date ?? '') : ymd(new Date()) }
+  ], { deletable: !!e });
+  if (r.action === 'delete') {
+    if (!confirm('Eliminare questa voce?')) return;
+    check(await sb.from('ledger_entries').delete().eq('id', e.id));
+    return renderLedger();
+  }
+  if (r.action !== 'save') return;
+  const v = r.values, amt = parseAmount(v.amount);
+  if (!v.description) return toast('Inserisci una descrizione');
+  if (!amt) return toast('Importo non valido');
+  const row = { description: v.description, amount: v.sign === 'minus' ? -amt : amt, date: v.date || null };
+  if (e) check(await sb.from('ledger_entries').update(row).eq('id', e.id));
+  else {
+    const sort = Math.max(0, ...S.entries.map(x => x.sort)) + 1;
+    check(await sb.from('ledger_entries').insert({ ...row, ledger_id: S.ledgerId, sort }));
+  }
+  toast(e ? 'Voce aggiornata' : 'Voce aggiunta');
+  renderLedger();
 }
 
 // ---------- IMPOSTAZIONI ----------

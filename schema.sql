@@ -164,3 +164,34 @@ create policy bollette_update on storage.objects for update to authenticated
   using (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy bollette_delete on storage.objects for delete to authenticated
   using (bucket_id = 'bollette' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ------------------------------------------------------------
+-- Conti aperti (dare/avere con altre persone, fuori dal patrimonio)
+-- ------------------------------------------------------------
+create table if not exists public.ledgers (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null,
+  note text,
+  archived boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.ledger_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  ledger_id uuid not null references public.ledgers(id) on delete cascade,
+  description text not null,
+  amount numeric(12,2) not null check (amount <> 0),   -- positivo: aumenta il tuo credito
+  date date,
+  sort integer not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists ledgers_user on public.ledgers (user_id);
+create index if not exists ledger_entries_ledger on public.ledger_entries (ledger_id, sort);
+create index if not exists ledger_entries_user on public.ledger_entries (user_id);
+alter table public.ledgers enable row level security;
+alter table public.ledger_entries enable row level security;
+create policy own_rows on public.ledgers for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy own_rows on public.ledger_entries for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));

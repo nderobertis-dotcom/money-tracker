@@ -7,7 +7,7 @@ PWA personale per tracciare entrate e uscite. Supabase + GitHub Pages.
 Installato sul progetto Supabase `nico-personale` (ref `ctmqvddvepybqnwpbszl`).
 Schema già applicato e `index.html` già configurato con URL e chiave pubblica.
 
-1. Accesso con l'utente già presente nel progetto (nderobertis@gmail.com). Se non ricordi la password:
+1. Accesso con l'utente già presente nel progetto. Se non ricordi la password:
    **Authentication → Users → … → Send password recovery**.
 2. **Authentication → Sign In / Providers**: disattiva *Allow new users to sign up*.
 3. Pubblica la cartella su **GitHub Pages** (repository privato o pubblico: la chiave nel codice è pubblica per design, i dati sono protetti dalla RLS).
@@ -34,6 +34,12 @@ Toccando una voce di carburante (Carburante, Benzina, Gasolio, GPL, Metano…) l
 "Salta" registra solo l'importo; i dati si completano dopo toccando il movimento.
 Nel **Riepilogo** la scheda **Consumi auto** mostra km/l, litri ogni 100 km, costo al km, litri, prezzo medio e le ultime tratte.
 Ogni tratta va dal rifornimento precedente a quello attuale e usa i litri di quest'ultimo: esatto facendo sempre il pieno.
+
+## Conti aperti
+
+In **Conti → Conti aperti**: registri dare/avere con altre persone, separati dai conti e fuori dal patrimonio.
+Ogni voce ha descrizione, importo (+ aumenta quello che ti devono, − lo riduce) e data facoltativa; il saldo si aggiorna da solo,
+e accanto a ogni voce c'è il saldo progressivo. Le tabelle sono in fondo a `schema.sql`; i dati non stanno nel repository.
 
 ## Bollette
 
